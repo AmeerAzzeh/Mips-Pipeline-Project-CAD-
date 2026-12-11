@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MIPS Pipeline Simulator</title>
+  <meta name="description" content="Interactive five-stage MIPS pipeline simulator: IF, RR, EX, MA, WR with stalls, forwarding and instruction reordering.">
+  <link rel="icon" href="assets/chip.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="chip-logo">MIPS</div>
+    <div>
+      <h1>MIPS Pipeline Simulator</h1>
+      <p>Five-stage pipeline lab · hazards, forwarding &amp; reordering · Computer Architecture project</p>
+    </div>
+  </div>
+  <div class="stage-legend legend">
+    <span class="lg"><i style="background:var(--IF)"></i>IF</span>
+    <span class="lg"><i style="background:var(--RR)"></i>RR</span>
+    <span class="lg"><i style="background:var(--EX)"></i>EX</span>
+    <span class="lg"><i style="background:var(--MA)"></i>MA</span>
+    <span class="lg"><i style="background:var(--WR)"></i>WR</span>
+  </div>
+  <div class="spacer"></div>
+  <span class="health" id="health"><span class="dot"></span>engine…</span>
+  <button class="btn" id="btnTheme" title="Switch between dark and light theme">☀ Light</button>
+  <button class="btn" id="btnResetAll" title="Reset the whole simulator to its initial state">⟲ Reset</button>
+</header>
+
+<main class="layout">
+  <!-- ================= LEFT: editor + settings + initial state ================= -->
+  <section class="col left">
+    <div class="card">
+      <header><h2>MIPS Assembly</h2><span class="spacer"></span><span class="badge" id="codeStatus">not run</span></header>
+      <div class="editor-toolbar">
+        <select id="exampleSelect" title="Built-in example programs"></select>
+        <button class="btn small" id="btnLoadExample">Load Example</button>
+        <button class="btn small" id="btnClear">Clear Code</button>
+        <button class="btn small" id="btnValidate">Validate</button>
+      </div>
+      <div class="editor" id="editor">
+        <div class="gutter" id="gutter">1</div>
+        <div class="code-wrap">
+          <pre id="highlight" aria-hidden="true"></pre>
+          <textarea id="code" spellcheck="false" autocomplete="off" aria-label="MIPS assembly code"></textarea>
+        </div>
+      </div>
+      <div class="diag" id="diag"><span class="hint">Write MIPS code, then press <b>Run Simulation</b> (Ctrl+Enter).</span></div>
+      <div class="run-row">
+        <button class="btn primary" id="btnRun">▶ Run Simulation</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <header><h2>Execution Settings</h2></header>
+      <div class="body">
+        <label class="switch"><span class="lbl">Forwarding (bypassing)<small>EX/MA → EX and MA/WR → EX paths</small></span>
+          <input type="checkbox" id="optFwd"><span class="track"></span></label>
+        <label class="switch"><span class="lbl">Instruction reordering<small>Compile-time scheduling to fill stall slots</small></span>
+          <input type="checkbox" id="optReorder"><span class="track"></span></label>
+        <details class="fold">
+          <summary>Pipeline configuration</summary>
+          <label class="switch"><span class="lbl">Split-cycle register file<small>Write in 1st half, read in 2nd half (textbook). Off = lecture model.</small></span>
+            <input type="checkbox" id="optSplit"><span class="track"></span></label>
+          <div class="settings-row"><span>Clock period (ns)</span><input type="number" id="optClock" value="1" min="0.001" step="0.1"></div>
+          <div class="settings-row"><span>Data memory size</span>
+            <select id="optMem"><option value="256">256 B</option><option value="1024" selected>1 KB</option><option value="4096">4 KB</option><option value="16384">16 KB</option></select></div>
+          <div class="settings-row"><span>Max cycles (loop guard)</span><input type="number" id="optMaxCycles" value="2000" min="10" max="20000"></div>
+          <p class="hint">Branch policy: predict-not-taken, BEQ/BNE resolved in EX (2 flushed on taken), J resolved in RR (1 flushed).</p>
+        </details>
+      </div>
+    </div>
+
+    <div class="card">
+      <header><h2>Initial State</h2><span class="spacer"></span><button class="btn small ghost" id="btnZeroInit">Zero all</button></header>
+      <div class="body">
+        <details class="fold" open>
+          <summary>Registers (decimal or 0x hex)</summary>
+          <div class="init-regs" id="initRegs"></div>
+        </details>
+        <details class="fold" open>
+          <summary>Data memory words (byte address → value)</summary>
+          <div class="mem-rows" id="initMem"></div>
+          <button class="btn small" id="btnAddMem" style="margin-top:6px">+ Add word</button>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= CENTER: modes, cycle controls, views ================= -->
+  <section class="col center">
+    <div class="modes" id="modes">
+      <button class="mode-btn active" data-mode="1"><span class="num">MODE 1</span><b>No Hazard Prevention</b><span>stalls only</span><span class="stat" data-stat="1">—</span></button>
+      <button class="mode-btn" data-mode="2"><span class="num">MODE 2</span><b>Forwarding</b><span>bypass + load-use stall</span><span class="stat" data-stat="2">—</span></button>
+      <button class="mode-btn" data-mode="3"><span class="num">MODE 3</span><b>Reordering</b><span>scheduled, no forwarding</span><span class="stat" data-stat="3">—</span></button>
+      <button class="mode-btn" data-mode="4"><span class="num">MODE 4</span><b>Reordering + Forwarding</b><span>both techniques</span><span class="stat" data-stat="4">—</span></button>
+    </div>
+
+    <div class="cycle-bar" id="cycleBar">
+      <button class="btn small" id="btnFirst" title="Reset to cycle 0 (Home)">⏮ Reset</button>
+      <button class="btn small" id="btnPrev" title="Previous cycle (←)">◀ Prev</button>
+      <button class="btn small primary" id="btnPlay" title="Play / Pause (Space)">▶ Play</button>
+      <button class="btn small" id="btnNext" title="Next cycle (→)">Next ▶</button>
+      <button class="btn small" id="btnLast" title="Jump to last cycle (End)">⏭</button>
+      <span class="sep"></span>
+      <span class="readout" id="cycleReadout">Cycle 0 / 0</span>
+      <input type="range" id="cycleSlider" min="0" max="0" value="0" aria-label="Select clock cycle">
+      <label class="hint">Speed
+        <select id="speed"><option value="1500">0.5×</option><option value="900" selected>1×</option><option value="450">2×</option><option value="200">4×</option></select>
+      </label>
+    </div>
+
+    <div class="card">
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-tab="pipeline">Pipeline Diagram</button>
+        <button class="tab" data-tab="datapath">Processor Datapath</button>
+        <button class="tab" data-tab="deps">Data Dependencies</button>
+        <button class="tab" data-tab="forwarding">Forwarding Unit</button>
+        <button class="tab" data-tab="reorder">Reordering</button>
+        <button class="tab" data-tab="compare">Performance</button>
+        <button class="tab" data-tab="control">Control Hazards</button>
+        <button class="tab" data-tab="log">Execution Log</button>
+        <button class="tab" data-tab="quiz">Practice Quiz</button>
+        <button class="tab" data-tab="ref">ISA Reference</button>
+      </nav>
+
+      <div class="tabpanel active" id="tab-pipeline">
+        <div class="diagram-tools">
+          <div class="legend">
+            <span class="lg"><i style="background:var(--IF)"></i>IF</span><span class="lg"><i style="background:var(--RR)"></i>RR</span>
+            <span class="lg"><i style="background:var(--EX)"></i>EX</span><span class="lg"><i style="background:var(--MA)"></i>MA</span>
+            <span class="lg"><i style="background:var(--WR)"></i>WR</span>
+            <span class="lg"><i style="background:var(--stall)"></i>STALL</span><span class="lg"><i style="background:var(--flushed-card);border:1px dashed var(--dim)"></i>FLUSH</span>
+            <span class="lg"><i style="border:1px dashed var(--line2)"></i>fetch delayed</span>
+            <span class="lg"><i style="background:var(--fwd);height:3px"></i>forwarding</span>
+          </div>
+          <span class="spacer" style="flex:1"></span>
+          <label><input type="checkbox" id="optArrows" checked> forwarding arrows</label>
+          <label><input type="checkbox" id="optReveal" checked> animate up to selected cycle</label>
+          <label><input type="checkbox" id="optDepColors" checked> dependency colors</label>
+          <span class="export-group">Export:
+            <button class="btn small" id="btnExportPng" title="Save the timing diagram of the selected mode as a PNG image">🖼 Diagram PNG</button>
+            <button class="btn small" id="btnExportCsv" title="Save the timing diagram as a CSV table (opens in Excel)">Timeline CSV</button>
+            <button class="btn small" id="btnExportCmp" title="Save the 4-mode comparison with speedup and throughput as CSV">Comparison CSV</button>
+          </span>
+        </div>
+        <div id="pipelineMount"><div class="empty-state">Run a simulation to generate the pipeline timing diagram from real simulation events.</div></div>
+        <div class="perf-card" id="perfCard">
+      <header><h2>Speedup &amp; Throughput</h2><span class="spacer"></span><span class="badge" id="perfMode">run a program</span></header>
+      <div class="body" id="perfMount"><span class="hint">Run a simulation to compute the speedup and throughput of the selected mode.</span></div>
+    </div>
+        <div class="detail-box" id="cellDetail"></div>
+        <div class="inspector" id="inspector"></div>
+        <div class="cycle-explain" id="cycleExplain"></div>
+      </div>
+
+      <div class="tabpanel" id="tab-datapath">
+        <div id="datapathMount"></div>
+        <div class="dp-legend">
+          <span><b style="color:var(--fwd)">- - -</b> active forwarding path</span>
+          <span><b style="color:var(--stall)">■</b> stalled latch (write disabled)</span>
+          <span>Wires light up in the colour of the stage that is using them in the selected cycle.</span>
+        </div>
+        <div class="cycle-explain" id="dpExplain"></div>
+      </div>
+
+      <div class="tabpanel" id="tab-deps"><div id="depsMount"></div></div>
+      <div class="tabpanel" id="tab-forwarding"><div id="fwdMount"></div></div>
+      <div class="tabpanel" id="tab-reorder"><div id="reorderMount"></div></div>
+      <div class="tabpanel" id="tab-compare"><div id="compareMount"></div></div>
+      <div class="tabpanel" id="tab-control"><div id="controlMount"></div></div>
+      <div class="tabpanel" id="tab-log">
+        <div class="diagram-tools">
+          <label><input type="checkbox" class="logf" value="stall" checked> stalls</label>
+          <label><input type="checkbox" class="logf" value="forward" checked> forwarding</label>
+          <label><input type="checkbox" class="logf" value="regwrite" checked> register writes</label>
+          <label><input type="checkbox" class="logf" value="mem" checked> memory</label>
+          <label><input type="checkbox" class="logf" value="control" checked> branches / flushes</label>
+          <label><input type="checkbox" class="logf" value="stages"> stage details</label>
+        </div>
+        <div class="log" id="logMount"></div>
+      </div>
+      <div class="tabpanel" id="tab-quiz"><div id="quizMount"></div></div>
+      <div class="tabpanel" id="tab-ref"><div id="refMount"></div></div>
+    </div>
+  </section>
+
+  <!-- ================= RIGHT: registers + memory ================= -->
+  <section class="col right">
+    <div class="card">
+      <header><h2>Register File</h2><span class="spacer"></span>
+        <div class="regfmt" id="regFmt"><button data-f="dec" class="active">DEC</button><button data-f="hex">HEX</button><button data-f="bin">BIN</button></div>
+      </header>
+      <div class="reg-scroll"><table class="regtable" id="regTable"></table></div>
+      <div class="body hint" id="regLegend">Pink = written in this cycle (WR) · cyan name = read in RR · yellow = differs from initial value</div>
+    </div>
+    <div class="card">
+      <header><h2>Data Memory</h2><span class="spacer"></span>
+        <label class="hint"><input type="checkbox" id="memShowAll"> all words</label></header>
+      <div class="mem-scroll"><table class="regtable memtable" id="memTable"></table></div>
+      <div class="body hint">Green = stored in this cycle (SW, MA stage). Word-aligned byte addresses.</div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script src="js/examples.js"></script>
+<script src="js/pipeline.js"></script>
+<script src="js/datapath.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/export.js"></script>
+<script src="js/quiz.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

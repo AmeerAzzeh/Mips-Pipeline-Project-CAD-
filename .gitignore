@@ -1,0 +1,14 @@
+cpp_engine/build/
+build/
+__pycache__/
+*.pyc
+*.exe
+*.pdb
+*.obj
+*.o
+.vscode/
+.idea/
+.claude/
+.venv/
+venv/
+*.zip

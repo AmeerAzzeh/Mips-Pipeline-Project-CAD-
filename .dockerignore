@@ -1,0 +1,13 @@
+.git
+.github
+**/__pycache__
+**/*.pyc
+cpp_engine/build
+*.exe
+*.pdb
+*.bat
+.vscode
+.idea
+.claude
+*.md
+!README.md
